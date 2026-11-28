@@ -30,14 +30,18 @@ jobs:
           if [ "$HAS_SYNC_TOKEN" != "true" ]; then
             echo "::warning::Falta el secret SYNC_TOKEN: se usa GITHUB_TOKEN y los pushes no disparan el workflow de Sonar."
           fi
-          gh api "repos/$ORIGINAL/branches" --paginate --jq '.[] | "\(.name) \(.commit.sha)"' |
+          # Si una rama no se puede sincronizar (por ejemplo, conflicto en main con los cambios propios
+          # del fork), el run termina en rojo para que no quede atrasada sin que nadie se entere.
+          # Para resolverlo a mano: git fetch origin && git merge origin/main && git push fork main
+          fallas=0
           while read -r rama sha; do
             if gh api "repos/$FORK/branches/$rama" --silent 2>/dev/null; then
               gh api -X POST "repos/$FORK/merge-upstream" -f branch="$rama" --jq '.message' \
-                || echo "::warning::No se pudo sincronizar $rama (¿cambios propios del fork en conflicto?)"
+                || { echo "::error::No se pudo sincronizar $rama (¿cambios propios del fork en conflicto?)"; fallas=1; }
             else
               gh api -X POST "repos/$FORK/git/refs" -f ref="refs/heads/$rama" -f sha="$sha" --silent \
                 && echo "Rama nueva: $rama" \
-                || echo "::warning::No se pudo crear $rama"
+                || { echo "::error::No se pudo crear $rama"; fallas=1; }
             fi
-          done
+          done < <(gh api "repos/$ORIGINAL/branches" --paginate --jq '.[] | "\(.name) \(.commit.sha)"')
+          exit "$fallas"
