@@ -24,7 +24,7 @@ import { getCurrentTripId, setCurrentTripId } from "../auth";
 import WorkspaceLayout from "../components/WorkspaceLayout";
 import "leaflet/dist/leaflet.css";
 import "./TravelPages.css";
-import { Notice, PrioritySliders, TransportOptions } from "./travelShared";
+import { Notice, PrioritySliders } from "./travelShared";
 import { useOpciones } from "./tripOptions";
 import {
   defaultPriorities,
@@ -90,7 +90,7 @@ export function MyTrips() {
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, []);
-
+ 
   const openTrip = (trip) => {
     const id = tripId(trip);
     if (!id) {
@@ -98,9 +98,9 @@ export function MyTrips() {
       return;
     }
     setCurrentTripId(String(id));
-    if (trip.estado === "itinerario_seleccionado") navigate("/itinerary");
-    else if (trip.estado === "alternativas_generadas") navigate("/compare-itineraries");
-    else navigate("/edit-trip");
+    if (trip.estado === "itinerario_seleccionado") void navigate("/itinerary");
+    else if (trip.estado === "alternativas_generadas") void navigate("/compare-itineraries");
+    else void navigate("/edit-trip");
   };
 
   const deleteTrip = async (trip) => {
@@ -159,7 +159,7 @@ export function MyTrips() {
               </button>
               <div className="trip-card-actions">
                 <button type="button" onClick={() => openTrip(trip)}>Abrir viaje</button>
-                <button type="button" onClick={() => { setCurrentTripId(String(tripId(trip))); navigate("/edit-trip"); }}>Editar</button>
+                <button type="button" onClick={() => { setCurrentTripId(String(tripId(trip))); void navigate("/edit-trip"); }}>Editar</button>
                 <button type="button" className="danger-link" onClick={() => deleteTrip(trip)}>Eliminar</button>
               </div>
             </article>
@@ -194,7 +194,7 @@ function TripDetailsForm({ initialTrip, onSubmit, submitLabel }) {
     const missing = countries.filter((country) => !country.codigo);
     if (codesLookedUp.current || !missing.length) return;
     codesLookedUp.current = true;
-    Promise.all(missing.map((country) => buscarPaises(country.nombre)
+    void Promise.all(missing.map((country) => buscarPaises(country.nombre)
       .then((response) => (response.resultados || []).find((option) => option.nombre.toLowerCase() === country.nombre.toLowerCase()))
       .catch(() => null)))
       .then((found) => {
@@ -425,7 +425,7 @@ export function NewTrip() {
     const id = tripId(response.viaje);
     if (!id) throw new Error("El servidor creó el viaje sin devolver su identificador.");
     setCurrentTripId(String(id));
-    navigate("/budget-preferences");
+    void navigate("/budget-preferences");
   };
 
   return (
@@ -504,10 +504,11 @@ export function BudgetPreferences() {
   const navigate = useNavigate();
   const tripId = getCurrentTripId();
   const { criterios } = useOpciones();
+  const { transportes } = useOpciones();
   const [trip, setTrip] = useState(null);
   const [budget, setBudget] = useState("");
   const [transport, setTransport] = useState("");
-  const [availableTransports, setAvailableTransports] = useState([]);
+  const [availableTransports, setAvailableTransports] = useState(null);
   const [priorities, setPriorities] = useState(defaultPriorities);
   const [loading, setLoading] = useState(Boolean(tripId));
   const [saving, setSaving] = useState(false);
@@ -537,16 +538,16 @@ export function BudgetPreferences() {
         setBudget(String(viaje.presupuestoTotal ?? ""));
         const transports = Array.isArray(viaje.transportesDisponibles)
           ? viaje.transportesDisponibles
-          : [];
+          : null;
         setAvailableTransports(transports);
         setTransport(
           viaje.transportePreferido === null
             ? ""
-            : transports.includes(viaje.transportePreferido)
+            : transports?.includes(viaje.transportePreferido)
               ? viaje.transportePreferido
-              : transports.includes("tren")
+              : transports?.includes("tren")
                 ? "tren"
-                : transports[0] || ""
+                : transports?.[0] || viaje.transportePreferido || ""
         );
       }
 
@@ -578,9 +579,14 @@ export function BudgetPreferences() {
     avion: { label: "Avión", icon: "✈️" },
     auto: { label: "Auto", icon: "🚗" },
   };
-  const transportOptions = availableTransports.map((key) => ({
+  const effectiveAvailableTransports = availableTransports === null
+    ? transportes.map(({ tipo }) => tipo)
+    : availableTransports;
+  const transportOptions = effectiveAvailableTransports.map((key) => ({
     key,
-    ...(transportDetails[key] || { label: key, icon: "" }),
+    ...(transportes.find(({ tipo }) => tipo === key)
+      ? { label: transportes.find(({ tipo }) => tipo === key).etiqueta, icon: transportDetails[key]?.icon || "" }
+      : transportDetails[key] || { label: key, icon: "" }),
   }));
 
   const save = async (event) => {
@@ -588,7 +594,7 @@ export function BudgetPreferences() {
     setError("");
     setFieldErrors({});
     if (!tripId || !trip) return;
-    if (!transport || !availableTransports.includes(transport)) {
+    if (!transport || !effectiveAvailableTransports.includes(transport)) {
       setError("Elegí un transporte disponible para continuar.");
       return;
     }
@@ -604,7 +610,7 @@ export function BudgetPreferences() {
         transportePreferido: transport,
         prioridades: priorities,
       });
-      navigate("/compare-itineraries");
+      void navigate("/compare-itineraries");
     } catch (saveError) {
       setError(saveError.message);
       setFieldErrors(saveError.errors || {});
@@ -633,21 +639,19 @@ export function BudgetPreferences() {
             {trip?.transportePreferido === null && !transport && (
               <Notice type="info">El transporte anterior ya no está disponible. Elegí uno nuevo para continuar.</Notice>
             )}
-            <div className="transport-options">
+            <select
+              className="trip-native-select"
+              value={transport}
+              onChange={(event) => setTransport(event.target.value)}
+            >
+              <option value="">Elegí un transporte</option>
               {transportOptions.map((option) => (
-                <button
-                  type="button"
-                  key={option.key}
-                  className={`transport-option ${transport === option.key ? "selected" : ""}`}
-                  onClick={() => setTransport(option.key)}
-                  aria-pressed={transport === option.key}
-                >
-                  <span className="transport-icon">{option.icon}</span>
-                  <span>{option.label}</span>
-                </button>
+                <option key={option.key} value={option.key}>
+                  {option.label}
+                </option>
               ))}
-            </div>
-            {trip && availableTransports.length === 0 && (
+            </select>
+            {trip && Array.isArray(availableTransports) && availableTransports.length === 0 && (
               <Notice type="info">Este viaje no tiene transportes disponibles.</Notice>
             )}
             <FieldError error={{ errors: fieldErrors }} field="transportePreferido" />
@@ -716,7 +720,7 @@ export function CompareItineraries() {
         if (active) setLoading(false);
       }
     };
-    load();
+    void load();
     return () => { active = false; };
   }, [id]);
 
@@ -730,7 +734,7 @@ export function CompareItineraries() {
     setError("");
     try {
       await seleccionarItinerario(id, optionId);
-      navigate("/itinerary");
+      void navigate("/itinerary");
     } catch (requestError) {
       setError(requestError.message);
       setSelecting("");

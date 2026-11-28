@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { BudgetPreferences } from "../pages/TravelPages";
@@ -27,7 +27,9 @@ const deferred = () => {
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const botonGuardar = () => screen.getByRole("button", { name: /Guardar y comparar itinerarios|Guardando…/ });
 const formulario = () => document.querySelector("form");
-const transporteElegido = () => screen.queryByRole("button", { pressed: true });
+// Es el único select de la pantalla; su etiqueta también incluye los avisos de transporte cuando aparecen.
+const transporte = () => screen.getByRole("combobox");
+const opciones = () => within(transporte()).getAllByRole("option").map((opcion) => opcion.textContent);
 
 const viaje = {
   id: "7",
@@ -70,21 +72,33 @@ describe("BudgetPreferences", () => {
     renderPage();
 
     expect(await screen.findByDisplayValue("2500")).toBeInTheDocument();
-    expect(transporteElegido()).toHaveTextContent("Avión");
+    expect(transporte()).toHaveValue("avion");
+    expect(opciones()).toEqual(["Elegí un transporte", "Tren", "Avión"]);
     expect(screen.getByRole("slider", { name: "Minimizar costos" })).toHaveValue("50");
     expect(botonGuardar()).toBeEnabled();
   });
 
   it.each([
-    ["elige tren si el preferido ya no está", { transportePreferido: "auto", transportesDisponibles: ["avion", "tren"] }, "Tren"],
-    ["elige el primero si tampoco hay tren", { transportePreferido: "auto", transportesDisponibles: ["avion", "bus"] }, "Avión"],
+    ["elige tren si el preferido ya no está", { transportePreferido: "auto", transportesDisponibles: ["avion", "tren"] }, "tren"],
+    ["elige el primero si tampoco hay tren", { transportePreferido: "auto", transportesDisponibles: ["avion", "bus"] }, "avion"],
   ])("%s", async (_caso, cambios, esperado) => {
     api.obtenerViaje.mockResolvedValue({ viaje: { ...viaje, ...cambios } });
 
     renderPage();
 
     await screen.findByDisplayValue("2500");
-    expect(transporteElegido()).toHaveTextContent(esperado);
+    expect(transporte()).toHaveValue(esperado);
+  });
+
+  it("si el viaje no informa transportes ofrece los del backend y conserva el preferido", async () => {
+    api.obtenerViaje.mockResolvedValue({ viaje: { ...viaje, transportePreferido: "auto", transportesDisponibles: undefined } });
+
+    renderPage();
+
+    await screen.findByDisplayValue("2500");
+    expect(transporte()).toHaveValue("auto");
+    expect(opciones()).toEqual(["Elegí un transporte", "Tren", "Avión", "Auto"]);
+    expect(screen.queryByText("Este viaje no tiene transportes disponibles.")).not.toBeInTheDocument();
   });
 
   it("muestra con su clave un transporte que no conoce", async () => {
@@ -92,25 +106,37 @@ describe("BudgetPreferences", () => {
 
     renderPage();
 
-    const bus = (await screen.findByText("bus")).closest("button");
-    expect(bus).toHaveAttribute("aria-pressed", "true");
-    expect(bus.querySelector(".transport-icon")).toBeEmptyDOMElement();
+    await screen.findByDisplayValue("2500");
+    expect(transporte()).toHaveValue("bus");
+    expect(opciones()).toEqual(["Elegí un transporte", "bus"]);
   });
 
-  it("acepta un viaje sin `viaje`, presupuesto ni transportes y usa las prioridades del perfil", async () => {
+  it("acepta un viaje sin `viaje`, presupuesto ni transporte y usa las prioridades del perfil", async () => {
     api.obtenerViaje.mockResolvedValue({ id: "7", transportesDisponibles: "tren" });
     api.obtenerMiPerfil.mockResolvedValue(perfil.usuario);
 
     renderPage();
 
-    expect(await screen.findByText("Este viaje no tiene transportes disponibles.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("slider", { name: "Minimizar costos" })).toHaveValue("20"));
     expect(screen.getByLabelText("Presupuesto total (USD)")).toHaveValue(null);
-    expect(screen.getByRole("slider", { name: "Minimizar costos" })).toHaveValue("20");
+    expect(transporte()).toHaveValue("");
     expect(botonGuardar()).toBeDisabled();
 
     fireEvent.change(screen.getByLabelText("Presupuesto total (USD)"), { target: { value: "900" } });
     expect(botonGuardar()).toBeDisabled();
     fireEvent.submit(formulario());
+    expect(screen.getByRole("alert")).toHaveTextContent("Elegí un transporte disponible para continuar.");
+    expect(api.guardarConfiguracion).not.toHaveBeenCalled();
+  });
+
+  it("avisa si el viaje no tiene transportes y no guarda el que tenía", async () => {
+    api.obtenerViaje.mockResolvedValue({ viaje: { ...viaje, transportePreferido: "auto", transportesDisponibles: [] } });
+
+    renderPage();
+
+    expect(await screen.findByText("Este viaje no tiene transportes disponibles.")).toBeInTheDocument();
+    expect(opciones()).toEqual(["Elegí un transporte"]);
+    fireEvent.click(botonGuardar());
     expect(screen.getByRole("alert")).toHaveTextContent("Elegí un transporte disponible para continuar.");
     expect(api.guardarConfiguracion).not.toHaveBeenCalled();
   });
@@ -195,10 +221,10 @@ describe("BudgetPreferences", () => {
 
     expect(await screen.findByText("El tren dejó de estar disponible.")).toBeInTheDocument();
     expect(screen.getByText("El transporte anterior ya no está disponible. Elegí uno nuevo para continuar.")).toBeInTheDocument();
-    expect(transporteElegido()).toBeNull();
+    expect(transporte()).toHaveValue("");
 
-    fireEvent.click(screen.getByText("Tren").closest("button"));
-    expect(transporteElegido()).toHaveTextContent("Tren");
+    fireEvent.change(transporte(), { target: { value: "tren" } });
+    expect(transporte()).toHaveValue("tren");
     expect(screen.queryByText("El transporte anterior ya no está disponible. Elegí uno nuevo para continuar.")).not.toBeInTheDocument();
   });
 
@@ -209,7 +235,7 @@ describe("BudgetPreferences", () => {
     renderPage();
 
     fireEvent.change(await screen.findByLabelText("Presupuesto total (USD)"), { target: { value: "3100" } });
-    fireEvent.click(screen.getByText("Tren").closest("button"));
+    fireEvent.change(transporte(), { target: { value: "tren" } });
     fireEvent.click(botonGuardar());
     expect(screen.getByRole("button", { name: "Guardando…" })).toBeDisabled();
     resolver({});
@@ -254,22 +280,39 @@ describe("BudgetPreferences", () => {
     expect(document.querySelector(".trip-field-error")).toBeNull();
   });
 
-  // Va al final: si /opciones responde, useOpciones guarda la respuesta para el resto del archivo.
-  it("no guarda si un criterio nuevo del backend hace que las seis prioridades no sumen 100", async () => {
-    api.obtenerOpciones.mockResolvedValue({
-      transportes: [{ tipo: "tren", etiqueta: "Tren" }],
+  // Van al final: cuando /opciones responde, useOpciones guarda la respuesta para el resto del archivo.
+  describe("con las opciones que define el backend", () => {
+    const opcionesBackend = {
+      transportes: [{ tipo: "bus", etiqueta: "Micro" }, { tipo: "avion", etiqueta: "Avión (vuelo)" }],
       criterios: [{ clave: "ahorro", etiqueta: "Gastar menos" }, { clave: "nuevo", etiqueta: "Criterio nuevo" }],
+    };
+
+    beforeEach(() => {
+      api.obtenerOpciones.mockResolvedValue(opcionesBackend);
     });
-    api.obtenerViaje.mockResolvedValue({ viaje });
-    renderPage();
 
-    const nuevo = await screen.findByRole("slider", { name: "Criterio nuevo" });
-    expect(nuevo).toHaveValue("0");
-    fireEvent.change(nuevo, { target: { value: "20" } });
-    fireEvent.change(screen.getByRole("slider", { name: "Gastar menos" }), { target: { value: "50" } });
-    fireEvent.click(botonGuardar());
+    it("usa las etiquetas del backend y completa las que no define", async () => {
+      api.obtenerViaje.mockResolvedValue({ viaje: { ...viaje, transportePreferido: "bus", transportesDisponibles: ["tren", "bus", "avion"] } });
 
-    expect(screen.getByRole("alert")).toHaveTextContent("Las seis prioridades deben sumar 100%.");
-    expect(api.guardarConfiguracion).not.toHaveBeenCalled();
+      renderPage();
+
+      expect(await screen.findByRole("option", { name: "Micro" })).toBeInTheDocument();
+      expect(opciones()).toEqual(["Elegí un transporte", "Tren", "Micro", "Avión (vuelo)"]);
+      expect(transporte()).toHaveValue("bus");
+    });
+
+    it("no guarda si un criterio nuevo del backend hace que las seis prioridades no sumen 100", async () => {
+      api.obtenerViaje.mockResolvedValue({ viaje });
+      renderPage();
+
+      const nuevo = await screen.findByRole("slider", { name: "Criterio nuevo" });
+      expect(nuevo).toHaveValue("0");
+      fireEvent.change(nuevo, { target: { value: "20" } });
+      fireEvent.change(screen.getByRole("slider", { name: "Gastar menos" }), { target: { value: "50" } });
+      fireEvent.click(botonGuardar());
+
+      expect(screen.getByRole("alert")).toHaveTextContent("Las seis prioridades deben sumar 100%.");
+      expect(api.guardarConfiguracion).not.toHaveBeenCalled();
+    });
   });
 });
