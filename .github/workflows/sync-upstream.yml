@@ -1,13 +1,15 @@
-# Mantiene el main de este fork (FedericoKnopf) al día con el main de CaroMzz/SmartTrip-Frontend.
-# Usa la API "merge-upstream" de GitHub (lo mismo que el botón "Sync fork"): hace fast-forward si
-# el fork no tiene commits propios y un merge si los tiene. Si hay conflicto, el run falla (409)
-# y hay que resolverlo a mano: git fetch origin && git merge origin/main && git push fork main.
-# Solo corre en el fork; en el repo original el job queda "Skipped".
-name: Sync upstream
+# Mantiene este fork igual al repositorio original (CaroMzz/SmartTrip-Frontend).
+# Vive solo en el fork: no lo subas al original (y si llega, el job queda "Skipped").
+#
+# Token: usa el secret SYNC_TOKEN si existe (token de GitHub con permisos Contents y Workflows,
+# lectura y escritura, sobre este fork), igual que en SmartTrip-Backend. Si no existe, usa el
+# GITHUB_TOKEN del run: sincroniza igual, pero GitHub no dispara otros workflows con los pushes
+# de ese token, así que el análisis de Sonar sobre main no se vuelve a correr solo.
+name: Sincronizar con el original
 
 on:
   schedule:
-    - cron: '17 * * * *' # cada hora
+    - cron: "17 * * * *" # cada hora
   workflow_dispatch:
 
 permissions:
@@ -18,7 +20,24 @@ jobs:
     if: github.repository == 'FedericoKnopf/SmartTrip-Frontend'
     runs-on: ubuntu-latest
     steps:
-      - name: Traer main de CaroMzz/SmartTrip-Frontend
+      - name: Traer todas las ramas del original
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh api -X POST "repos/${{ github.repository }}/merge-upstream" -f branch=main
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN || github.token }}
+          HAS_SYNC_TOKEN: ${{ secrets.SYNC_TOKEN != '' }}
+          ORIGINAL: CaroMzz/SmartTrip-Frontend
+          FORK: ${{ github.repository }}
+        run: |
+          if [ "$HAS_SYNC_TOKEN" != "true" ]; then
+            echo "::warning::Falta el secret SYNC_TOKEN: se usa GITHUB_TOKEN y los pushes no disparan el workflow de Sonar."
+          fi
+          gh api "repos/$ORIGINAL/branches" --paginate --jq '.[] | "\(.name) \(.commit.sha)"' |
+          while read -r rama sha; do
+            if gh api "repos/$FORK/branches/$rama" --silent 2>/dev/null; then
+              gh api -X POST "repos/$FORK/merge-upstream" -f branch="$rama" --jq '.message' \
+                || echo "::warning::No se pudo sincronizar $rama (¿cambios propios del fork en conflicto?)"
+            else
+              gh api -X POST "repos/$FORK/git/refs" -f ref="refs/heads/$rama" -f sha="$sha" --silent \
+                && echo "Rama nueva: $rama" \
+                || echo "::warning::No se pudo crear $rama"
+            fi
+          done
