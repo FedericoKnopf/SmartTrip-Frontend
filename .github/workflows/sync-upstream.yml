@@ -1,0 +1,24 @@
+# Mantiene el main de este fork (FedericoKnopf) al día con el main de CaroMzz/SmartTrip-Frontend.
+# Usa la API "merge-upstream" de GitHub (lo mismo que el botón "Sync fork"): hace fast-forward si
+# el fork no tiene commits propios y un merge si los tiene. Si hay conflicto, el run falla (409)
+# y hay que resolverlo a mano: git fetch origin && git merge origin/main && git push fork main.
+# Solo corre en el fork; en el repo original el job queda "Skipped".
+name: Sync upstream
+
+on:
+  schedule:
+    - cron: '17 * * * *' # cada hora
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    if: github.repository == 'FedericoKnopf/SmartTrip-Frontend'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Traer main de CaroMzz/SmartTrip-Frontend
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/${{ github.repository }}/merge-upstream" -f branch=main
