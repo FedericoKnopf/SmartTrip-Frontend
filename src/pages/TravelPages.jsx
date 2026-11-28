@@ -503,6 +503,7 @@ export function EditTrip() {
 export function BudgetPreferences() {
   const navigate = useNavigate();
   const tripId = getCurrentTripId();
+  const { criterios } = useOpciones();
   const [trip, setTrip] = useState(null);
   const [budget, setBudget] = useState("");
   const [transport, setTransport] = useState("");

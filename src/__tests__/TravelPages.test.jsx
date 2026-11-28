@@ -94,17 +94,17 @@ describe("Pantallas de viaje", () => {
   });
 
   it("precarga presupuesto, transporte y prioridades guardados del viaje (DEF-19)", async () => {
-    api.obtenerViaje.mockResolvedValue({ viaje: trip });
+    api.obtenerViaje.mockResolvedValue({ viaje: { ...trip, transportesDisponibles: ["tren", "auto"] } });
 
     renderPage(<BudgetPreferences />);
 
     expect(await screen.findByDisplayValue("4200")).toBeInTheDocument();
-    expect(screen.getByLabelText("Transporte preferido")).toHaveValue("auto");
+    expect(screen.getByRole("button", { pressed: true })).toHaveTextContent("Auto");
     expect(screen.getByRole("slider", { name: "Priorizar rutas panorámicas" })).toHaveValue("30");
   });
 
-  it("muestra los transportes y criterios que define el backend (DEF-28)", async () => {
-    api.obtenerViaje.mockResolvedValue({ viaje: trip });
+  it("muestra los transportes del viaje y los criterios que define el backend (DEF-28)", async () => {
+    api.obtenerViaje.mockResolvedValue({ viaje: { ...trip, transportesDisponibles: ["tren", "bus"] } });
     api.obtenerOpciones.mockResolvedValue({
       transportes: [{ tipo: "tren", etiqueta: "Tren" }, { tipo: "auto", etiqueta: "Auto" }, { tipo: "bus", etiqueta: "Micro" }],
       criterios: [{ clave: "ahorro", etiqueta: "Gastar menos" }, { clave: "distancia", etiqueta: "Reducir kilómetros recorridos" },
@@ -114,7 +114,7 @@ describe("Pantallas de viaje", () => {
 
     renderPage(<BudgetPreferences />);
 
-    expect(await screen.findByRole("option", { name: "Micro" })).toBeInTheDocument();
+    expect((await screen.findByText("bus")).closest("button")).toHaveAttribute("aria-pressed", "false");
     expect(await screen.findByRole("slider", { name: "Gastar menos" })).toBeInTheDocument();
   });
 
