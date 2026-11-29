@@ -19,6 +19,7 @@ const api = vi.hoisted(() => ({
   buscarPaises: vi.fn(),
   cerrarSesion: vi.fn(),
   generarItinerarios: vi.fn(),
+  guardarConfiguracion: vi.fn(),
   obtenerCalendario: vi.fn(),
   obtenerItinerario: vi.fn(),
   obtenerItinerarios: vi.fn(),
@@ -103,19 +104,73 @@ describe("Pantallas de viaje", () => {
     expect(screen.getByRole("slider", { name: "Priorizar rutas panorámicas" })).toHaveValue("30");
   });
 
-  it("muestra los transportes y criterios que define el backend (DEF-28)", async () => {
-    api.obtenerViaje.mockResolvedValue({ viaje: trip });
+  it("muestra opciones del backend y desactiva criterios incompatibles (DEF-28)", async () => {
+    api.obtenerViaje.mockResolvedValue({
+      viaje: {
+        ...trip,
+        prioridades: { ahorro: 10, distancia: 10, atractivos: 10, alojamiento: 10, tren: 30, panoramicas: 30 },
+      },
+    });
     api.obtenerOpciones.mockResolvedValue({
-      transportes: [{ tipo: "tren", etiqueta: "Tren" }, { tipo: "auto", etiqueta: "Auto" }, { tipo: "bus", etiqueta: "Micro" }],
+      transportes: [{ tipo: "tren", etiqueta: "Tren" }, { tipo: "avion", etiqueta: "Avión" }, { tipo: "auto", etiqueta: "Auto" }, { tipo: "bus", etiqueta: "Micro" }],
       criterios: [{ clave: "ahorro", etiqueta: "Gastar menos" }, { clave: "distancia", etiqueta: "Reducir kilómetros recorridos" },
         { clave: "atractivos", etiqueta: "Maximizar lugares turísticos" }, { clave: "alojamiento", etiqueta: "Minimizar cambios de alojamiento" },
-        { clave: "tren", etiqueta: "Priorizar tren sobre avión" }, { clave: "panoramicas", etiqueta: "Priorizar rutas panorámicas" }],
+        { clave: "tren", etiqueta: "Priorizar tren sobre avión", aplicaCon: ["tren"] },
+        { clave: "panoramicas", etiqueta: "Priorizar rutas panorámicas", aplicaCon: ["tren", "auto"] }],
     });
 
     renderPage(<BudgetPreferences />);
 
     expect(await screen.findByRole("option", { name: "Micro" })).toBeInTheDocument();
     expect(await screen.findByRole("slider", { name: "Gastar menos" })).toBeInTheDocument();
+    const trainPriority = await screen.findByRole("slider", { name: "Priorizar tren sobre avión" });
+    await waitFor(() => expect(screen.getByLabelText("Transporte preferido")).toHaveValue("auto"));
+    expect(trainPriority).toBeDisabled();
+    expect(screen.getByText("No aplica: este viaje es en auto")).toBeInTheDocument();
+    expect(screen.getByRole("slider", { name: "Priorizar rutas panorámicas" })).toBeEnabled();
+
+    fireEvent.change(screen.getByLabelText("Transporte preferido"), { target: { value: "tren" } });
+    expect(trainPriority).toBeEnabled();
+    fireEvent.change(screen.getByLabelText("Transporte preferido"), { target: { value: "avion" } });
+    expect(screen.getAllByText("No aplica: este viaje es en avión")).toHaveLength(2);
+    expect(screen.getByLabelText("Priorizar tren sobre avión")).toHaveValue("0");
+    expect(screen.getByLabelText("Priorizar rutas panorámicas")).toHaveValue("0");
+    expect(screen.getByLabelText("Priorizar rutas panorámicas")).toBeDisabled();
+    expect(screen.getByText("100%", { selector: ".priority-total strong" })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole("slider", { name: "Gastar menos" }), { target: { value: "20" } });
+    expect(screen.getByLabelText("Priorizar tren sobre avión")).toHaveValue("0");
+    expect(screen.getByLabelText("Priorizar rutas panorámicas")).toHaveValue("0");
+    expect(screen.getByText("100%", { selector: ".priority-total strong" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Guardar y comparar itinerarios" }));
+    await waitFor(() => expect(api.guardarConfiguracion).toHaveBeenCalledWith("7", expect.objectContaining({
+      prioridades: expect.objectContaining({ tren: 0, panoramicas: 0 }),
+    })));
+  });
+
+  it("muestra el título del backend y el faltante en la única alternativa recomendada", async () => {
+    const title = "Según tus prioridades · también la más económica";
+    api.obtenerItinerarios.mockResolvedValue({
+      itinerarios: [{
+        id: "option-1",
+        tipo: "mas_ahorro",
+        titulo: title,
+        recomendada: false,
+        presupuesto: {
+          totalEstimado: 4848,
+          dentroDelPresupuesto: false,
+          faltanteEstimado: 648,
+        },
+      }],
+    });
+
+    renderPage(<CompareItineraries />);
+
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(screen.getByText("Recomendada")).toBeInTheDocument();
+    expect(screen.getByText("Te faltan USD 648")).toBeInTheDocument();
+    expect(screen.getAllByRole("row")).toHaveLength(2);
   });
 
   it("ofrece Editar viaje y Presupuesto y preferencias desde las pantallas del viaje (DEF-19, DEF-31)", async () => {

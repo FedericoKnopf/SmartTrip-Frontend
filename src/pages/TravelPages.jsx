@@ -41,6 +41,12 @@ function apiFieldError(error, field) {
   return typeof value === "string" ? value : value?.mensaje || value?.message || "";
 }
 
+function getApplicablePriorityKeys(criterios, transport) {
+  return criterios
+    .filter(({ aplicaCon }) => !transport || !Array.isArray(aplicaCon) || aplicaCon.includes(transport))
+    .map(({ clave }) => clave);
+}
+
 function currentTripOrMessage() {
   const id = getCurrentTripId();
   return id ? null : "Elegí un viaje desde Mis viajes para ver esta información.";
@@ -503,8 +509,7 @@ export function EditTrip() {
 export function BudgetPreferences() {
   const navigate = useNavigate();
   const tripId = getCurrentTripId();
-  const { criterios } = useOpciones();
-  const { transportes } = useOpciones();
+  const { criterios, transportes } = useOpciones();
   const [trip, setTrip] = useState(null);
   const [budget, setBudget] = useState("");
   const [transport, setTransport] = useState("");
@@ -588,6 +593,9 @@ export function BudgetPreferences() {
       ? { label: transportes.find(({ tipo }) => tipo === key).etiqueta, icon: transportDetails[key]?.icon || "" }
       : transportDetails[key] || { label: key, icon: "" }),
   }));
+  const selectedTransportLabel = transportOptions.find(({ key }) => key === transport)?.label || transport;
+  const applicablePriorityKeys = getApplicablePriorityKeys(criterios, transport);
+  const effectivePriorities = normalizePriorities(priorities, applicablePriorityKeys);
 
   const save = async (event) => {
     event.preventDefault();
@@ -598,7 +606,7 @@ export function BudgetPreferences() {
       setError("Elegí un transporte disponible para continuar.");
       return;
     }
-    if (Object.values(priorities).reduce((sum, value) => sum + Number(value), 0) !== 100) {
+    if (Object.values(effectivePriorities).reduce((sum, value) => sum + Number(value), 0) !== 100) {
       setError("Las seis prioridades deben sumar 100%.");
       return;
     }
@@ -608,7 +616,7 @@ export function BudgetPreferences() {
         presupuestoTotal: Number(budget),
         moneda: "USD",
         transportePreferido: transport,
-        prioridades: priorities,
+        prioridades: effectivePriorities,
       });
       void navigate("/compare-itineraries");
     } catch (saveError) {
@@ -642,7 +650,14 @@ export function BudgetPreferences() {
             <select
               className="trip-native-select"
               value={transport}
-              onChange={(event) => setTransport(event.target.value)}
+              onChange={(event) => {
+                const nextTransport = event.target.value;
+                setPriorities((current) => normalizePriorities(
+                  normalizePriorities(current, applicablePriorityKeys),
+                  getApplicablePriorityKeys(criterios, nextTransport)
+                ));
+                setTransport(nextTransport);
+              }}
             >
               <option value="">Elegí un transporte</option>
               {transportOptions.map((option) => (
@@ -661,7 +676,18 @@ export function BudgetPreferences() {
           <h2>Tus seis prioridades</h2>
           <p>Al mover un deslizador, el resto se ajusta para mantener el total en 100%.</p>
         </div>
-        <PrioritySliders criterios={criterios} values={priorities} onChange={(key, value) => setPriorities((current) => rebalancePriorities(current, key, value))} />
+        <PrioritySliders
+          criterios={criterios}
+          values={effectivePriorities}
+          transport={transport}
+          transportLabel={selectedTransportLabel}
+          onChange={(key, value) => setPriorities((current) => rebalancePriorities(
+            normalizePriorities(current, applicablePriorityKeys),
+            key,
+            value,
+            applicablePriorityKeys
+          ))}
+        />
         <FieldError error={{ errors: fieldErrors }} field="prioridades" />
         <button
           className="trip-button primary"
@@ -759,15 +785,23 @@ export function CompareItineraries() {
               {itineraries.map((option, index) => {
                 const metrics = option.metricas || {};
                 const idOption = option.id || option.itinerarioId || option._id || `option-${index}`;
+                const recommended = index === 0;
+                const title = option.titulo
+                  || (option.tipo === "equilibrada" ? "Equilibrada" : option.tipo === "mas_ahorro" ? "Más ahorro" : option.tipo === "mas_experiencias" ? "Más experiencias" : `Opción ${index + 1}`);
                 return (
-                  <tr key={idOption} className={option.recomendada ? "recommended-row" : ""}>
+                  <tr key={idOption} className={recommended ? "recommended-row" : ""}>
                     <th>
-                      <strong>{option.tipo === "equilibrada" ? "Equilibrada" : option.tipo === "mas_ahorro" ? "Más ahorro" : option.tipo === "mas_experiencias" ? "Más experiencias" : `Opción ${index + 1}`}</strong>
-                      {option.recomendada && <span className="recommended-badge">Recomendada</span>}
+                      <strong>{title}</strong>
+                      {recommended && <span className="recommended-badge">Recomendada</span>}
                     </th>
                     <td>{metrics.tiempoTrasladosHoras ?? "—"} h</td>
                     <td>{metrics.distanciaTotalKm ?? "—"} km</td>
-                    <td>${option.presupuesto?.totalEstimado ?? option.presupuesto?.total ?? "—"} USD</td>
+                    <td>
+                      ${option.presupuesto?.totalEstimado ?? option.presupuesto?.total ?? "—"} USD
+                      {option.presupuesto?.dentroDelPresupuesto === false
+                        && Number(option.presupuesto.faltanteEstimado) > 0
+                        && <small className="budget-shortfall">Te faltan USD {option.presupuesto.faltanteEstimado}</small>}
+                    </td>
                     <td>{metrics.cantidadCiudades ?? option.ciudades?.length ?? "—"}</td>
                     <td>{metrics.cambiosAlojamiento ?? "—"}</td>
                     <td>{metrics.puntajeTuristico ?? "—"}/100</td>
